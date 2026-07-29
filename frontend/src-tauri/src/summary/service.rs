@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use once_cell::sync::Lazy;
@@ -139,15 +139,23 @@ fn build_summary_result_json(
     english_markdown: &str,
     source: SummaryCacheSource,
     output_language: Option<&str>,
+    // Structured notes are stored beside the markdown the editor renders, so a
+    // future view can show decisions and action items with their evidence
+    // without regenerating anything.
+    notes: Option<serde_json::Value>,
 ) -> serde_json::Value {
-    serde_json::json!({
+    let mut result = serde_json::json!({
         "markdown": strip_title_if_present(final_markdown),
         ENGLISH_CACHE_FIELD: EnglishSummaryCache {
             markdown: english_markdown.to_string(),
             source,
             output_language: normalise_summary_language_for_cache(output_language),
         },
-    })
+    });
+    if let (Some(notes), Some(object)) = (notes, result.as_object_mut()) {
+        object.insert("notes".to_string(), notes);
+    }
+    result
 }
 
 /// Parses a `summary_processes.result` JSON blob and extracts a cached English
@@ -301,6 +309,7 @@ impl SummaryService {
         custom_prompt: String,
         template_id: String,
         summary_language: Option<String>,
+        segments: Vec<crate::summary::notes::TranscriptSegment>,
     ) {
         let start_time = Instant::now();
         info!(
@@ -320,8 +329,8 @@ impl SummaryService {
             }
         };
 
-        // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and CustomOpenAI
-        let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::BuiltInAI || provider == LLMProvider::CustomOpenAI {
+        // Validate and setup api_key, Flexible for Ollama and CustomOpenAI
+        let api_key = if provider == LLMProvider::Ollama || provider == LLMProvider::CustomOpenAI {
             // These providers don't require API keys from the standard database column
             String::new()
         } else {
@@ -410,34 +419,10 @@ impl SummaryService {
                     4000  // Fallback to safe default
                 }
             }
-        } else if provider == LLMProvider::BuiltInAI {
-            // Get model's context size from registry
-            use crate::summary::summary_engine::models;
-            let model = models::get_model_by_name(&model_name)
-                .ok_or_else(|| format!("Unknown model: {}", model_name));
-
-            match model {
-                Ok(model_def) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = model_def.context_size.saturating_sub(300) as usize;
-                    info!(
-                        "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
-                        model_def.context_size, optimal
-                    );
-                    optimal
-                }
-                Err(e) => {
-                    warn!("{}, using default 2048", e);
-                    1748  // 2048 - 300 for overhead
-                }
-            }
         } else {
             // Cloud providers (OpenAI, Claude, Groq, CustomOpenAI) handle large contexts automatically
             100000  // Effectively unlimited for single-pass processing
         };
-
-        // Get app data directory for BuiltInAI provider
-        let app_data_dir = _app.path().app_data_dir().ok();
 
         if let Some(code) = &summary_language {
             info!("📝 Summary language preference: {}", code);
@@ -505,6 +490,67 @@ impl SummaryService {
         };
 
         let client = reqwest::Client::new();
+
+        // This fork asks the local Ollama server for structured notes instead of
+        // prose, so owners, deadlines, decisions and questions can be checked
+        // against the transcript segments the model cited. Everything else keeps
+        // the upstream markdown path.
+        let use_structured_notes = provider == LLMProvider::Ollama && !segments.is_empty();
+        if use_structured_notes {
+            let meeting_date = Self::meeting_date(&pool, &meeting_id).await;
+            match crate::summary::notes::generate_notes(
+                &client,
+                ollama_endpoint.as_deref(),
+                &model_name,
+                &segments,
+                meeting_date,
+                token_threshold,
+                Some(&cancellation_token),
+            )
+            .await
+            {
+                Ok((notes, markdown, windows)) => {
+                    info!(
+                        "Structured notes: {} decisions, {} action items, {} open questions",
+                        notes.decisions.len(),
+                        notes.action_items.len(),
+                        notes.open_questions.len()
+                    );
+                    let notes_json = serde_json::to_value(&notes).ok();
+                    Self::finish_summary(
+                        &pool,
+                        &meeting_id,
+                        markdown.clone(),
+                        markdown,
+                        windows as i64,
+                        start_time.elapsed().as_secs_f64(),
+                        cache_source,
+                        summary_language.as_deref(),
+                        notes_json,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    if e.contains("cancelled") {
+                        info!("Notes generation was cancelled for meeting_id: {}", meeting_id);
+                        if let Err(db_err) =
+                            SummaryProcessesRepository::update_process_cancelled(&pool, &meeting_id)
+                                .await
+                        {
+                            error!(
+                                "Failed to update DB status to cancelled for {}: {}",
+                                meeting_id, db_err
+                            );
+                        }
+                    } else {
+                        Self::update_process_failed(&pool, &meeting_id, &e).await;
+                    }
+                }
+            }
+            Self::cleanup_cancellation_token(&meeting_id);
+            return;
+        }
+
         let result = generate_meeting_summary(
             &client,
             &provider,
@@ -520,7 +566,6 @@ impl SummaryService {
             custom_openai_max_tokens,
             custom_openai_temperature,
             custom_openai_top_p,
-            app_data_dir.as_ref(),
             Some(&cancellation_token),
             summary_language.as_deref(),
             detected_summary_language.as_deref(),
@@ -535,52 +580,18 @@ impl SummaryService {
 
         match result {
             Ok((final_markdown, english_markdown, num_chunks)) => {
-                info!(
-                    "✓ Successfully processed {} chunks for meeting_id: {}. Duration: {:.2}s",
-                    num_chunks, meeting_id, duration
-                );
-                info!("Final markdown generated ({} chars)", final_markdown.len());
-
-                if let Some(name) = extract_meeting_name_from_markdown(&final_markdown)
-                    .filter(|n| !n.is_empty())
-                {
-                    info!("Extracted meeting name from summary: '{}'", name);
-                    if let Err(e) =
-                        MeetingsRepository::update_meeting_name(&pool, &meeting_id, &name).await
-                    {
-                        error!("Failed to update meeting name for {}: {}", meeting_id, e);
-                    } else {
-                        info!("Successfully updated meeting name for {}", meeting_id);
-                    }
-                }
-
-                let result_json = build_summary_result_json(
-                    &final_markdown,
-                    &english_markdown,
-                    cache_source,
-                    summary_language.as_deref(),
-                );
-
-                // Update database with completed status
-                if let Err(e) = SummaryProcessesRepository::update_process_completed(
+                Self::finish_summary(
                     &pool,
                     &meeting_id,
-                    result_json,
+                    final_markdown,
+                    english_markdown,
                     num_chunks,
                     duration,
+                    cache_source,
+                    summary_language.as_deref(),
+                    None,
                 )
-                .await
-                {
-                    error!(
-                        "Failed to save completed process for {}: {}",
-                        meeting_id, e
-                    );
-                } else {
-                    info!(
-                        "Summary saved successfully for meeting_id: {}",
-                        meeting_id
-                    );
-                }
+                .await;
             }
             Err(e) => {
                 // Check if error is due to cancellation
@@ -593,6 +604,72 @@ impl SummaryService {
                     Self::update_process_failed(&pool, &meeting_id, &e).await;
                 }
             }
+        }
+    }
+
+    /// Store a finished summary, naming the meeting after its title.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_summary(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        final_markdown: String,
+        english_markdown: String,
+        num_chunks: i64,
+        duration: f64,
+        cache_source: SummaryCacheSource,
+        summary_language: Option<&str>,
+        notes_json: Option<serde_json::Value>,
+    ) {
+        info!(
+            "✓ Successfully processed {} chunks for meeting_id: {}. Duration: {:.2}s",
+            num_chunks, meeting_id, duration
+        );
+        info!("Final markdown generated ({} chars)", final_markdown.len());
+
+        if let Some(name) =
+            extract_meeting_name_from_markdown(&final_markdown).filter(|n| !n.is_empty())
+        {
+            info!("Extracted meeting name from summary: '{}'", name);
+            if let Err(e) = MeetingsRepository::update_meeting_name(pool, meeting_id, &name).await {
+                error!("Failed to update meeting name for {}: {}", meeting_id, e);
+            } else {
+                info!("Successfully updated meeting name for {}", meeting_id);
+            }
+        }
+
+        let result_json = build_summary_result_json(
+            &final_markdown,
+            &english_markdown,
+            cache_source,
+            summary_language,
+            notes_json,
+        );
+
+        if let Err(e) = SummaryProcessesRepository::update_process_completed(
+            pool,
+            meeting_id,
+            result_json,
+            num_chunks,
+            duration,
+        )
+        .await
+        {
+            error!("Failed to save completed process for {}: {}", meeting_id, e);
+        } else {
+            info!("Summary saved successfully for meeting_id: {}", meeting_id);
+        }
+    }
+
+    /// The day the meeting happened, which relative deadlines resolve against.
+    async fn meeting_date(pool: &SqlitePool, meeting_id: &str) -> chrono::NaiveDate {
+        let today = chrono::Local::now().date_naive();
+        match MeetingsRepository::get_meeting(pool, meeting_id).await {
+            Ok(Some(meeting)) => meeting
+                .created_at
+                .get(..10)
+                .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+                .unwrap_or(today),
+            _ => today,
         }
     }
 
@@ -764,6 +841,7 @@ mod tests {
             "# Meeting\n## Points\nHello",
             source.clone(),
             Some("fr"),
+            None,
         )
         .to_string();
 
@@ -781,6 +859,7 @@ mod tests {
             "# Meeting\n## Points\nHello",
             source.clone(),
             Some("fr"),
+            None,
         )
         .to_string();
 
@@ -799,6 +878,7 @@ mod tests {
             "# Meeting\n## Points\nHello",
             source,
             Some("fr"),
+            None,
         )
         .to_string();
 
@@ -919,6 +999,7 @@ mod tests {
             "# Meeting\n## Points\nHello",
             source.clone(),
             Some("fr"),
+            None,
         )
         .to_string();
 
@@ -941,6 +1022,7 @@ mod tests {
             "# Meeting\n## Points\nHello",
             source.clone(),
             Some("fr"),
+            None,
         )
         .to_string();
 
@@ -962,6 +1044,7 @@ mod tests {
             "# English Title\n## Decisions\nDone",
             sample_cache_source(),
             Some("fr"),
+            None,
         );
 
         assert_eq!(result["markdown"], "## Decisions\nDone");

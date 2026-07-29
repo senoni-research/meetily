@@ -95,8 +95,9 @@ impl RecordingSaver {
     /// Also saves incrementally to disk
     pub fn add_transcript_segment(&self, segment: TranscriptSegment) {
         if let Ok(mut segments) = self.transcript_segments.lock() {
-            // Check if segment with same sequence_id exists (update it)
-            if let Some(existing) = segments.iter_mut().find(|s| s.sequence_id == segment.sequence_id) {
+            // Match on id, not sequence_id: a streaming provider revises a
+            // sentence under a stable id while its sequence keeps advancing.
+            if let Some(existing) = segments.iter_mut().find(|s| s.id == segment.id) {
                 *existing = segment.clone();
                 info!("Updated transcript segment {} (seq: {}) - total segments: {}",
                       segment.id, segment.sequence_id, segments.len());

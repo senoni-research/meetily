@@ -1,13 +1,11 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Mic, Sparkles, Check, Loader2, Download } from 'lucide-react';
+import { Mic, Sparkles, Check, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { useOnboarding } from '@/contexts/OnboardingContext';
 import { toast } from 'sonner';
-import { motion, AnimatePresence } from 'framer-motion';
-import { getSummaryModelSizeLabel, getSummaryModelSizeMb } from '@/lib/onboarding-summary-model';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
@@ -29,8 +27,6 @@ export function DownloadProgressStep() {
     recommendedSummaryModel,
     parakeetDownloaded,
     setParakeetDownloaded,
-    summaryModelDownloaded,
-    setSummaryModelDownloaded,
     startBackgroundDownloads,
     completeOnboarding,
   } = useOnboarding();
@@ -45,19 +41,9 @@ export function DownloadProgressStep() {
     speedMbps: 0,
   });
 
-  const [summaryState, setSummaryState] = useState<DownloadState>({
-    status: summaryModelDownloaded ? 'completed' : 'waiting',
-    progress: summaryModelDownloaded ? 100 : 0,
-    downloadedMb: 0,
-    totalMb: 0,
-    speedMbps: 0,
-  });
-
   const [isCompleting, setIsCompleting] = useState(false);
   const parakeetDownloadStartedRef = useRef(false);
-  const summaryDownloadStartedRef = useRef(false);
   const retryingRef = useRef(false);
-  const retryingSummaryRef = useRef(false);
 
   // Retry download handler
   const handleRetryDownload = async () => {
@@ -102,54 +88,6 @@ export function DownloadProgressStep() {
     }
   };
 
-  // Retry summary download handler
-  const handleRetrySummaryDownload = async () => {
-    // Prevent multiple simultaneous retries
-    if (retryingSummaryRef.current) {
-      console.log('[DownloadProgressStep] Summary retry already in progress, ignoring');
-      return;
-    }
-
-    console.log('[DownloadProgressStep] Retrying summary model download');
-    retryingSummaryRef.current = true;
-
-    // Reset error state
-    setSummaryState((prev) => ({
-      ...prev,
-      status: 'downloading',
-      error: undefined,
-      progress: 0,
-      downloadedMb: 0,
-      totalMb: getSummaryModelSizeMb(selectedSummaryModel || recommendedSummaryModel),
-      speedMbps: 0,
-    }));
-
-    try {
-      // Call download command directly (no retry command exists for built-in AI)
-      const modelName = selectedSummaryModel;
-      if (!modelName) {
-        throw new Error('Summary model recommendation is not ready yet');
-      }
-      await invoke('builtin_ai_download_model', { modelName });
-    } catch (error) {
-      console.error('[DownloadProgressStep] Summary retry failed:', error);
-      setSummaryState((prev) => ({
-        ...prev,
-        status: 'error',
-        error: error instanceof Error ? error.message : 'Retry failed',
-      }));
-
-      toast.error('Summary model download retry failed', {
-        description: 'Please check your connection and try again.',
-      });
-    } finally {
-      // Allow retry again after 2 seconds
-      setTimeout(() => {
-        retryingSummaryRef.current = false;
-      }, 2000);
-    }
-  };
-
   // Detect platform on mount
   useEffect(() => {
     const checkPlatform = async () => {
@@ -164,7 +102,7 @@ export function DownloadProgressStep() {
     checkPlatform();
   }, []);
 
-  // Start the required transcription model immediately; summary readiness must not block it.
+  // The transcription model is the only download; notes run on Ollama.
   useEffect(() => {
     if (parakeetDownloadStartedRef.current) return;
     parakeetDownloadStartedRef.current = true;
@@ -173,25 +111,13 @@ export function DownloadProgressStep() {
       setParakeetState((prev) => ({ ...prev, status: 'downloading' }));
     }
 
-    startBackgroundDownloads({
-      includeParakeet: true,
-      includeSummary: false,
-    }).catch((error) => {
+    startBackgroundDownloads({ includeParakeet: true }).catch((error) => {
       console.error('Failed to start Parakeet download:', error);
       if (!parakeetDownloaded) {
         setParakeetState((prev) => ({ ...prev, status: 'error', error: String(error) }));
       }
     });
   }, []);
-
-  // Start the selected summary model only after the backend recommendation is known.
-  useEffect(() => {
-    if (summaryDownloadStartedRef.current) return;
-    if (!selectedSummaryModel) return;
-    summaryDownloadStartedRef.current = true;
-
-    startSummaryDownload();
-  }, [selectedSummaryModel]);
 
   // Listen to Parakeet download progress
   useEffect(() => {
@@ -250,84 +176,6 @@ export function DownloadProgressStep() {
     };
   }, []);
 
-  // Listen to Summary Model download progress (always downloading for builtin-ai)
-  useEffect(() => {
-    const unlisten = listen<{
-      model: string;
-      progress: number;
-      downloaded_mb?: number;
-      total_mb?: number;
-      speed_mbps?: number;
-      status: string;
-      error?: string;
-    }>('builtin-ai-download-progress', (event) => {
-      const { model, progress, downloaded_mb, total_mb, speed_mbps, status, error } = event.payload;
-      if (selectedSummaryModel && model === selectedSummaryModel) {
-        setSummaryState((prev) => ({
-          ...prev,
-          status: status === 'completed'
-            ? 'completed'
-            : status === 'error'
-            ? 'error'
-            : 'downloading',
-          progress,
-          downloadedMb: downloaded_mb ?? prev.downloadedMb,
-          totalMb: (total_mb ?? prev.totalMb) || getSummaryModelSizeMb(model),
-          speedMbps: speed_mbps ?? prev.speedMbps,
-          error: status === 'error' ? error : undefined,
-        }));
-
-        if (status === 'completed' || progress >= 100) {
-          setSummaryModelDownloaded(true);
-        }
-      }
-    });
-
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, [selectedSummaryModel]);
-
-  useEffect(() => {
-    const modelForSize = selectedSummaryModel || recommendedSummaryModel;
-    if (!modelForSize) return;
-
-    setSummaryState((prev) => ({
-      ...prev,
-      status: summaryModelDownloaded
-        ? 'completed'
-        : prev.status === 'completed'
-        ? 'waiting'
-        : prev.status,
-      progress: summaryModelDownloaded
-        ? 100
-        : prev.status === 'completed'
-        ? 0
-        : prev.progress,
-      totalMb: prev.totalMb || getSummaryModelSizeMb(modelForSize),
-    }));
-  }, [selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded]);
-
-  const startSummaryDownload = async () => {
-    if (!summaryModelDownloaded && selectedSummaryModel) {
-      try {
-        setSummaryState((prev) => ({
-          ...prev,
-          status: 'downloading',
-          totalMb: getSummaryModelSizeMb(selectedSummaryModel),
-        }));
-        await startBackgroundDownloads({
-          includeParakeet: false,
-          includeSummary: true,
-          summaryModel: selectedSummaryModel,
-        });
-      } catch (error) {
-        console.error('Failed to start summary model download:', error);
-        setSummaryState((prev) => ({ ...prev, status: 'error', error: String(error) }));
-      }
-    }
-  };
-
   const handleContinue = async () => {
     // Verify actual model availability (catches state drift)
     try {
@@ -352,12 +200,7 @@ export function DownloadProgressStep() {
       console.warn('[DownloadProgressStep] Failed to verify model:', error);
     }
 
-    // Check if downloads are complete for toast notification
-    const downloadsComplete = parakeetState.status === 'completed' &&
-      summaryState.status === 'completed';
-
-    // Show toast if downloads still in progress
-    if (!downloadsComplete) {
+    if (parakeetState.status !== 'completed') {
       toast.info('Downloads will continue in the background', {
         description: 'You can start using the app. Recording will be available once speech recognition is ready.',
         duration: 5000,
@@ -454,9 +297,9 @@ export function DownloadProgressStep() {
         <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-md">
           <p className="text-sm text-red-600 font-medium">Download Error</p>
           <p className="text-xs text-red-500 mt-1">{state.error}</p>
-          {(title === 'Transcription Engine' || title === 'Summary Engine') && (
+          {title === 'Transcription Engine' && (
             <button
-              onClick={title === 'Transcription Engine' ? handleRetryDownload : handleRetrySummaryDownload}
+              onClick={handleRetryDownload}
               className="mt-3 w-full h-9 px-4 bg-gray-900 hover:bg-gray-800 text-white text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-2"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -468,6 +311,25 @@ export function DownloadProgressStep() {
           )}
         </div>
       )}
+    </div>
+  );
+
+  // Nothing to download: notes are generated by the local Ollama server, which
+  // manages this model itself.
+  const renderReadyCard = (title: string, icon: React.ReactNode, subtitle: string) => (
+    <div className="bg-white rounded-xl border border-gray-200 p-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center">
+            {icon}
+          </div>
+          <div>
+            <h3 className="font-medium text-gray-900">{title}</h3>
+            <p className="text-sm text-gray-500">{subtitle}</p>
+          </div>
+        </div>
+        <span className="text-sm text-gray-500">No download needed</span>
+      </div>
     </div>
   );
 
@@ -488,37 +350,12 @@ export function DownloadProgressStep() {
             '~670 MB'
           )}
 
-          {renderDownloadCard(
+          {renderReadyCard(
             'Summary Engine',
             <Sparkles className="w-5 h-5 text-gray-600" />,
-            summaryState,
-            getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel),
-            'MiB'
+            `Ollama · ${selectedSummaryModel || recommendedSummaryModel}`
           )}
         </div>
-
-        {/* Info Message - Only show when Parakeet is downloaded */}
-        <AnimatePresence>
-          {parakeetDownloaded && !summaryModelDownloaded && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              className="w-full max-w-lg bg-gray-100 rounded-lg p-4 text-sm text-gray-800"
-            >
-              <div className="flex items-start gap-3">
-                <Download className="w-5 h-5 text-gray-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-medium">You can continue while this finishes</p>
-                  <p className="text-gray-700 mt-1">
-                    Download will continue in the background.
-                  </p>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         {/* Continue Button */}
         <div className="w-full max-w-xs">

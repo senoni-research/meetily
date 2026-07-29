@@ -335,6 +335,9 @@ pub async fn api_process_transcript<R: Runtime>(
     custom_prompt: Option<String>,
     template_id: Option<String>,
     summary_language: Option<String>,
+    // Transcript with segment ids, which structured notes cite as evidence. The
+    // flat `text` above stays for the providers that summarise prose.
+    segments: Option<Vec<super::notes::TranscriptSegment>>,
     _auth_token: Option<String>,
 ) -> Result<ProcessTranscriptResponse, String> {
     use uuid::Uuid;
@@ -394,6 +397,7 @@ pub async fn api_process_transcript<R: Runtime>(
             final_prompt,
             final_template_id,
             summary_language,
+            segments.unwrap_or_default(),
         )
         .await;
     });

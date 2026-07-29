@@ -7,13 +7,21 @@ import { Label } from './ui/label';
 import { Eye, EyeOff, Lock, Unlock } from 'lucide-react';
 import { ModelManager } from './WhisperModelManager';
 import { ParakeetModelManager } from './ParakeetModelManager';
+import { WhisperLiveKitSettings } from './WhisperLiveKitSettings';
 
 
 export interface TranscriptModelProps {
-    provider: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+    provider: 'whisperlivekit' | 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
     model: string;
     apiKey?: string | null;
 }
+
+// Providers that transcribe on this machine and have no API key to enter.
+const LOCAL_PROVIDERS: TranscriptModelProps['provider'][] = ['whisperlivekit', 'localWhisper', 'parakeet'];
+
+// A streaming server has no model file, so nothing is stored in the model
+// column; a sentinel keeps the NOT NULL column readable.
+const STREAMING_MODEL = 'streaming';
 
 export interface TranscriptSettingsProps {
     transcriptModelConfig: TranscriptModelProps;
@@ -34,10 +42,30 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
     }, [transcriptModelConfig.provider]);
 
     useEffect(() => {
-        if (transcriptModelConfig.provider === 'localWhisper' || transcriptModelConfig.provider === 'parakeet') {
+        if (LOCAL_PROVIDERS.includes(transcriptModelConfig.provider)) {
             setApiKey(null);
         }
     }, [transcriptModelConfig.provider]);
+
+    // The other providers persist when a model is picked in their manager. The
+    // streaming provider has no model to pick, so selecting it is the save.
+    const selectWhisperLiveKit = async () => {
+        try {
+            await invoke('api_save_transcript_config', {
+                provider: 'whisperlivekit',
+                model: STREAMING_MODEL,
+                apiKey: null,
+            });
+            setTranscriptModelConfig({
+                ...transcriptModelConfig,
+                provider: 'whisperlivekit',
+                model: STREAMING_MODEL,
+                apiKey: null,
+            });
+        } catch (err) {
+            console.error('Error saving the streaming transcription provider:', err);
+        }
+    };
 
     const fetchApiKey = async (provider: string) => {
         try {
@@ -112,7 +140,9 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 onValueChange={(value) => {
                                     const provider = value as TranscriptModelProps['provider'];
                                     setUiProvider(provider);
-                                    if (provider !== 'localWhisper' && provider !== 'parakeet') {
+                                    if (provider === 'whisperlivekit') {
+                                        void selectWhisperLiveKit();
+                                    } else if (!LOCAL_PROVIDERS.includes(provider)) {
                                         fetchApiKey(provider);
                                     }
                                 }}
@@ -121,7 +151,8 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                     <SelectValue placeholder="Select provider" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="parakeet">⚡ Parakeet (Recommended - Real-time / Accurate)</SelectItem>
+                                    <SelectItem value="whisperlivekit">🔒 WhisperLiveKit (Streaming - audio stays in memory)</SelectItem>
+                                    <SelectItem value="parakeet">⚡ Parakeet (Real-time / Accurate)</SelectItem>
                                     <SelectItem value="localWhisper">🏠 Local Whisper (High Accuracy)</SelectItem>
                                     {/* <SelectItem value="deepgram">☁️ Deepgram (Backup)</SelectItem>
                                     <SelectItem value="elevenLabs">☁️ ElevenLabs</SelectItem>
@@ -130,7 +161,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 </SelectContent>
                             </Select>
 
-                            {uiProvider !== 'localWhisper' && uiProvider !== 'parakeet' && (
+                            {uiProvider !== 'whisperlivekit' && uiProvider !== 'localWhisper' && uiProvider !== 'parakeet' && (
                                 <Select
                                     value={transcriptModelConfig.model}
                                     onValueChange={(value) => {
@@ -151,6 +182,8 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
 
                         </div>
                     </div>
+
+                    {uiProvider === 'whisperlivekit' && <WhisperLiveKitSettings />}
 
                     {uiProvider === 'localWhisper' && (
                         <div className="mt-6">

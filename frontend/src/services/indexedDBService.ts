@@ -16,7 +16,7 @@ export interface MeetingMetadata {
 }
 
 export interface StoredTranscript {
-  id?: number;                // Auto-increment primary key
+  id?: number | string;       // Auto-increment key, or a stable streaming segment key
   meetingId: string;          // Foreign key to meetings store
   text: string;               // Transcript text
   timestamp: string;          // ISO 8601 timestamp
@@ -237,16 +237,39 @@ class IndexedDBService {
         storedAt: Date.now()
       };
 
+      // A streaming provider revises a sentence it already sent, under a stable
+      // segment_id. Keying the record on it means the revision overwrites the
+      // earlier text instead of leaving every intermediate version behind.
+      const segmentId: string | undefined = transcript?.segment_id;
+      if (segmentId) {
+        storedTranscript.id = `${meetingId}:${segmentId}`;
+      }
+
       const transaction = this.db!.transaction(['transcripts', 'meetings'], 'readwrite');
       const transcriptsStore = transaction.objectStore('transcripts');
       const meetingsStore = transaction.objectStore('meetings');
 
       // Save transcript
-      await new Promise<void>((resolve, reject) => {
-        const request = transcriptsStore.add(storedTranscript);
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
+      let isNewTranscript = true;
+      if (segmentId) {
+        const existing = await new Promise<StoredTranscript | null>((resolve, reject) => {
+          const request = transcriptsStore.get(storedTranscript.id as IDBValidKey);
+          request.onsuccess = () => resolve(request.result || null);
+          request.onerror = () => reject(request.error);
+        });
+        isNewTranscript = existing === null;
+        await new Promise<void>((resolve, reject) => {
+          const request = transcriptsStore.put(storedTranscript);
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+        });
+      } else {
+        await new Promise<void>((resolve, reject) => {
+          const request = transcriptsStore.add(storedTranscript);
+          request.onsuccess = () => resolve();
+          request.onerror = () => reject(request.error);
+        });
+      }
 
       // Update meeting metadata
       const meeting = await new Promise<MeetingMetadata | null>((resolve, reject) => {
@@ -257,7 +280,9 @@ class IndexedDBService {
 
       if (meeting) {
         meeting.lastUpdated = Date.now();
-        meeting.transcriptCount += 1;
+        if (isNewTranscript) {
+          meeting.transcriptCount += 1;
+        }
         await new Promise<void>((resolve, reject) => {
           const request = meetingsStore.put(meeting);
           request.onsuccess = () => resolve();

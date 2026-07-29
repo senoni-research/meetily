@@ -62,6 +62,74 @@ pub struct TranscriptionStatus {
 }
 
 // ============================================================================
+// TRANSCRIPTION WIRING
+// ============================================================================
+
+/// Route a started recording's audio to the transcription task its provider needs.
+///
+/// WhisperLiveKit gets the continuous mixed stream because it runs its own VAD,
+/// while the batch engines get the pipeline's speech segments. The unused stream
+/// is drained rather than dropped so its unbounded channel cannot grow and the
+/// pipeline does not log a send failure for every window.
+async fn start_transcription_for_provider<R: Runtime>(
+    app: &AppHandle<R>,
+    streams: super::recording_manager::RecordingStreams,
+) -> JoinHandle<()> {
+    let provider = transcription::resolve_transcription_provider(app).await;
+
+    if provider == transcription::wlk_stream::PROVIDER_NAME {
+        info!("🎧 Streaming mixed audio to WhisperLiveKit (memory only)");
+        drain(streams.speech_segments);
+        transcription::start_whisper_livekit_task(
+            app.clone(),
+            streams.mixed_audio,
+            transcription::WlkSettings::from_env(),
+        )
+    } else {
+        info!("🧠 Transcribing with local provider '{}'", provider);
+        drain(streams.mixed_audio);
+        transcription::start_transcription_task(app.clone(), streams.speech_segments)
+    }
+}
+
+fn drain(mut receiver: tokio::sync::mpsc::UnboundedReceiver<super::recording_state::AudioChunk>) {
+    tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+}
+
+/// Persist committed transcript text so a page reload can resync mid-recording.
+fn register_transcript_history_listener<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Listener;
+    let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
+        if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
+            let segment = crate::audio::recording_saver::TranscriptSegment {
+                // A streaming provider revises a sentence under a stable id,
+                // which keeps the revision from being stored a second time.
+                id: update
+                    .segment_id
+                    .clone()
+                    .unwrap_or_else(|| format!("seg_{}", update.sequence_id)),
+                text: update.text.clone(),
+                audio_start_time: update.audio_start_time,
+                audio_end_time: update.audio_end_time,
+                duration: update.duration,
+                display_time: update.timestamp.clone(), // Wall-clock timestamp for display
+                confidence: update.confidence,
+                sequence_id: update.sequence_id,
+            };
+
+            if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
+                if let Some(manager) = manager_guard.as_ref() {
+                    manager.add_transcript_segment(segment);
+                }
+            }
+        }
+    });
+    let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
+    *global_listener = Some(listener_id);
+    info!("✅ Transcript-update event listener registered for history persistence");
+}
+
+// ============================================================================
 // RECORDING COMMANDS
 // ============================================================================
 
@@ -233,7 +301,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     });
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
-    let transcription_receiver = manager
+    let streams = manager
         .start_recording(microphone_device, system_device, auto_save)
         .await
         .map_err(|e| format!("Failed to start recording: {}", e))?;
@@ -250,8 +318,8 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     drop(engine_lifecycle_guard);
     reset_speech_detected_flag(); // Reset for new recording session
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    // Start the transcription task the configured provider needs
+    let task_handle = start_transcription_for_provider(&app, streams).await;
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -260,35 +328,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     // CRITICAL: Listen for transcript-update events and save to recording manager
     // This enables transcript history persistence for page reload sync
     // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    register_transcript_history_listener(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -404,7 +444,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     });
 
     // Start recording with specified devices and auto_save setting
-    let transcription_receiver = manager
+    let streams = manager
         .start_recording(mic_device, system_device, auto_save)
         .await
         .map_err(|e| format!("Failed to start recording: {}", e))?;
@@ -421,8 +461,8 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     drop(engine_lifecycle_guard);
     reset_speech_detected_flag(); // Reset for new recording session
 
-    // Start optimized parallel transcription task and store handle
-    let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
+    // Start the transcription task the configured provider needs
+    let task_handle = start_transcription_for_provider(&app, streams).await;
     {
         let mut global_task = TRANSCRIPTION_TASK.lock().unwrap();
         *global_task = Some(task_handle);
@@ -431,35 +471,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // CRITICAL: Listen for transcript-update events and save to recording manager
     // This enables transcript history persistence for page reload sync
     // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    register_transcript_history_listener(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -646,6 +658,10 @@ pub async fn stop_recording<R: Runtime>(
     };
 
     match config.as_deref() {
+        Some(transcription::wlk_stream::PROVIDER_NAME) => {
+            // Streaming holds no local model, so there is nothing to unload.
+            info!("🎧 Streaming provider: no transcription model to unload");
+        }
         Some("parakeet") => {
             info!("🦜 Unloading Parakeet model...");
             let engine_clone = {

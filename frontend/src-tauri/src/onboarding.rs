@@ -173,34 +173,42 @@ pub async fn complete_onboarding<R: Runtime>(
     state: tauri::State<'_, AppState>,
     model: String,
 ) -> Result<(), String> {
-    info!("Completing onboarding with builtin-ai model: {}", model);
+    // `model` is the Ollama tag the onboarding step offered; nothing is
+    // downloaded through the app, since Ollama already holds the model.
+    let summary_model = if model.trim().is_empty() {
+        crate::config::DEFAULT_SUMMARY_MODEL.to_string()
+    } else {
+        model.clone()
+    };
+    info!("Completing onboarding with Ollama model: {}", summary_model);
 
     // Step 1: Save model configuration to SQLite database FIRST
     let pool = state.db_manager.pool();
 
-    // Onboarding always uses builtin-ai (local LLM)
     if let Err(e) = SettingsRepository::save_model_config(
         pool,
-        "builtin-ai",
-        &model,
-        "large-v3",
+        crate::config::DEFAULT_SUMMARY_PROVIDER,
+        &summary_model,
+        crate::config::DEFAULT_WHISPER_MODEL,
         None,
     ).await {
-        error!("Failed to save builtin-ai model config: {}", e);
-        return Err(format!("Failed to save builtin-ai model config: {}", e));
+        error!("Failed to save summary model config: {}", e);
+        return Err(format!("Failed to save summary model config: {}", e));
     }
-    info!("Saved builtin-ai model config: model={}", model);
+    info!("Saved summary model config: model={}", summary_model);
 
-    // Save transcription model config (parakeet provider) - always parakeet
     if let Err(e) = SettingsRepository::save_transcript_config(
         pool,
-        "parakeet",
-        crate::config::DEFAULT_PARAKEET_MODEL,
+        crate::config::DEFAULT_TRANSCRIPT_PROVIDER,
+        crate::config::STREAMING_TRANSCRIPT_MODEL,
     ).await {
         error!("Failed to save transcription model config: {}", e);
         return Err(format!("Failed to save transcription model config: {}", e));
     }
-    info!("Saved transcription model config: provider=parakeet, model={}", crate::config::DEFAULT_PARAKEET_MODEL);
+    info!(
+        "Saved transcription model config: provider={}",
+        crate::config::DEFAULT_TRANSCRIPT_PROVIDER
+    );
 
     // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
     let mut status = load_onboarding_status(&app)

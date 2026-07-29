@@ -118,7 +118,7 @@ interface LanguageSelectionProps {
   selectedLanguage: string;
   onLanguageChange: (language: string) => void;
   disabled?: boolean;
-  provider?: 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
+  provider?: 'whisperlivekit' | 'localWhisper' | 'parakeet' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
 }
 
 export function LanguageSelection({
@@ -132,6 +132,9 @@ export function LanguageSelection({
 
   // Parakeet only supports auto-detection (doesn't support manual language selection)
   const isParakeet = provider === 'parakeet';
+  // The streaming server is started with its own --language flag, so choosing
+  // here would have no effect on what it transcribes.
+  const isStreaming = provider === 'whisperlivekit';
   const availableLanguages = isParakeet
     ? LANGUAGES.filter(lang => lang.code === 'auto' || lang.code === 'auto-translate')
     : LANGUAGES;
@@ -186,7 +189,7 @@ export function LanguageSelection({
         <select
           value={selectedLanguage}
           onChange={(e) => handleLanguageChange(e.target.value)}
-          disabled={disabled || saving}
+          disabled={disabled || saving || isStreaming}
           className="w-full px-3 py-2 text-sm bg-white border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-50 disabled:text-gray-500"
         >
           {availableLanguages.map((language) => (
@@ -196,6 +199,13 @@ export function LanguageSelection({
             </option>
           ))}
         </select>
+
+        {isStreaming && (
+          <div className="p-2 bg-amber-50 border border-amber-200 rounded text-amber-800">
+            <p className="font-medium">ℹ️ WhisperLiveKit sets its own language</p>
+            <p className="mt-1 text-xs">The language comes from the server, which is started with <code>--language</code> (or the MEETILY_ASR_LANGUAGE variable), so it cannot be changed from here.</p>
+          </div>
+        )}
 
         {/* Parakeet language limitation warning */}
         {isParakeet && (

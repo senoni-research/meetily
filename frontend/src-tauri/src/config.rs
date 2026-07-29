@@ -11,6 +11,20 @@ pub const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo";
 /// This is the quantized version optimized for speed.
 pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
 
+/// Fresh installs of this fork transcribe with the streaming provider and
+/// summarise with a local Ollama model, so no model has to be downloaded through
+/// the app and no audio needs to reach disk.
+pub const DEFAULT_TRANSCRIPT_PROVIDER: &str = "whisperlivekit";
+
+/// The streaming provider has no model to choose; the server owns that.
+pub const STREAMING_TRANSCRIPT_MODEL: &str = "streaming";
+
+pub const DEFAULT_SUMMARY_PROVIDER: &str = "ollama";
+
+/// Small enough to run comfortably beside the ASR server, and the model this
+/// fork's notes prompt was tuned against.
+pub const DEFAULT_SUMMARY_MODEL: &str = "qwen3.5:4b";
+
 /// Whisper model catalog with metadata for all supported models.
 /// Used by both WhisperEngine::discover_models() and discover_models_standalone().
 ///

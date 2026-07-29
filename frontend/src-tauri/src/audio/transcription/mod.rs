@@ -7,6 +7,7 @@ pub mod whisper_provider;
 pub mod parakeet_provider;
 pub mod engine;
 pub mod whisper_livekit;
+pub mod wlk_stream;
 pub mod worker;
 
 // Re-export commonly used types
@@ -15,10 +16,12 @@ pub use whisper_provider::WhisperProvider;
 pub use parakeet_provider::ParakeetProvider;
 pub use engine::{
     TranscriptionEngine,
+    resolve_transcription_provider,
     validate_transcription_model_ready,
     get_or_init_transcription_engine,
     get_or_init_whisper
 };
+pub use wlk_stream::{start_whisper_livekit_task, WlkSettings};
 pub use worker::{
     start_transcription_task,
     reset_speech_detected_flag,

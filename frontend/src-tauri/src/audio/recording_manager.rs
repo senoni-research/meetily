@@ -21,6 +21,15 @@ pub enum StreamManagerType {
     Standard(AudioStreamManager),
 }
 
+/// Audio a started recording hands back to its consumers.
+///
+/// Batch engines want the VAD-trimmed speech segments, while a streaming server
+/// runs its own VAD and needs the continuous mixed stream including silence.
+pub struct RecordingStreams {
+    pub speech_segments: mpsc::UnboundedReceiver<AudioChunk>,
+    pub mixed_audio: mpsc::UnboundedReceiver<AudioChunk>,
+}
+
 /// Simplified recording manager that coordinates all audio components
 pub struct RecordingManager {
     state: Arc<RecordingState>,
@@ -65,7 +74,7 @@ impl RecordingManager {
         microphone_device: Option<Arc<AudioDevice>>,
         system_device: Option<Arc<AudioDevice>>,
         auto_save: bool,
-    ) -> Result<mpsc::UnboundedReceiver<AudioChunk>> {
+    ) -> Result<RecordingStreams> {
         info!("Starting recording manager (auto_save: {})", auto_save);
 
         // Set up transcription channel
@@ -74,7 +83,25 @@ impl RecordingManager {
         // CRITICAL FIX: Create recording sender for pre-mixed audio from pipeline
         // Pipeline will mix mic + system audio professionally and send to this channel
         // Pass auto_save to control whether audio checkpoints are created
-        let recording_sender = self.recording_saver.start_accumulation(auto_save);
+        let saver_sender = self.recording_saver.start_accumulation(auto_save);
+
+        // The mixed stream now has two consumers, so the pipeline sends it to a
+        // relay that copies each window to the saver and to streaming ASR. The
+        // copy stays in memory and is dropped as soon as both have taken it.
+        let (recording_sender, mut mixed_from_pipeline) = mpsc::unbounded_channel::<AudioChunk>();
+        let (asr_sender, asr_receiver) = mpsc::unbounded_channel::<AudioChunk>();
+        tokio::spawn(async move {
+            let mut asr_open = true;
+            while let Some(chunk) = mixed_from_pipeline.recv().await {
+                if asr_open {
+                    asr_open = asr_sender.send(chunk.clone()).is_ok();
+                }
+                if saver_sender.send(chunk).is_err() && !asr_open {
+                    break;
+                }
+            }
+            debug!("Mixed audio relay finished");
+        });
 
         // Start recording state first
         self.state.start_recording()?;
@@ -138,7 +165,10 @@ impl RecordingManager {
         info!("Recording manager started successfully with {} active streams",
                self.stream_manager.active_stream_count());
 
-        Ok(transcription_receiver)
+        Ok(RecordingStreams {
+            speech_segments: transcription_receiver,
+            mixed_audio: asr_receiver,
+        })
     }
 
     /// Start recording with default devices and auto_save setting
@@ -167,7 +197,7 @@ impl RecordingManager {
     ///
     /// User still hears audio via Bluetooth (playback), but recording captures
     /// via stable wired path for best quality.
-    pub async fn start_recording_with_defaults_and_auto_save(&mut self, auto_save: bool) -> Result<mpsc::UnboundedReceiver<AudioChunk>> {
+    pub async fn start_recording_with_defaults_and_auto_save(&mut self, auto_save: bool) -> Result<RecordingStreams> {
         #[cfg(target_os = "macos")]
         {
             info!("🎙️ [macOS] Starting recording with smart device selection (Bluetooth override enabled)");

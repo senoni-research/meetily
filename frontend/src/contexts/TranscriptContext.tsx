@@ -247,21 +247,40 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           // Create a set of existing sequence_ids for deduplication
           const existingSequenceIds = new Set(prev.map(t => t.sequence_id).filter(id => id !== undefined));
 
-          // Filter out any new transcripts that already exist
-          const uniqueNewTranscripts = allNewTranscripts.filter(transcript =>
-            transcript.sequence_id !== undefined && !existingSequenceIds.has(transcript.sequence_id)
-          );
+          // A streaming provider keeps refining a sentence it already sent, under
+          // a stable segment_id. Those updates replace the displayed line instead
+          // of adding a second copy of the same speech.
+          const revisions = new Map<string, Transcript>();
+          const additions = new Map<string | number, Transcript>();
 
-          // Only combine if we have unique new transcripts
-          if (uniqueNewTranscripts.length === 0) {
+          for (const transcript of allNewTranscripts) {
+            if (transcript.sequence_id === undefined) continue;
+            const segmentId = transcript.segment_id;
+            if (segmentId !== undefined) {
+              // Last update for a segment wins, whether it lands on an existing
+              // line or on one first seen in this same batch.
+              const target = prev.some(t => t.segment_id === segmentId) ? revisions : additions;
+              target.set(segmentId, transcript);
+            } else if (!existingSequenceIds.has(transcript.sequence_id)) {
+              additions.set(transcript.sequence_id, transcript);
+            }
+          }
+
+          if (revisions.size === 0 && additions.size === 0) {
             console.log('No unique transcripts to add - all were duplicates');
             return prev; // No new unique transcripts to add
           }
 
-          console.log(`Adding ${uniqueNewTranscripts.length} unique transcripts out of ${allNewTranscripts.length} received`);
+          console.log(`Adding ${additions.size} and revising ${revisions.size} transcripts out of ${allNewTranscripts.length} received`);
+
+          // Keep the React key of a revised line so the row is not remounted
+          const revised = prev.map(transcript => {
+            const replacement = transcript.segment_id ? revisions.get(transcript.segment_id) : undefined;
+            return replacement ? { ...replacement, id: transcript.id } : transcript;
+          });
 
           // Merge with existing transcripts, maintaining chronological order
-          const combined = [...prev, ...uniqueNewTranscripts];
+          const combined = [...revised, ...additions.values()];
 
           // Sort by chunk_start_time first, then by sequence_id
           return combined.sort((a, b) => {
@@ -315,6 +334,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             audio_start_time: update.audio_start_time,
             audio_end_time: update.audio_end_time,
             duration: update.duration,
+            segment_id: update.segment_id,
           };
 
           // Add to buffer

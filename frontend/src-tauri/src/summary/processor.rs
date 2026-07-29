@@ -3,7 +3,6 @@ use crate::summary::templates::Template;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use reqwest::Client;
-use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
@@ -310,7 +309,6 @@ pub fn extract_meeting_name_from_markdown(markdown: &str) -> Option<String> {
 /// * `max_tokens` - Optional max tokens for completion (CustomOpenAI provider)
 /// * `temperature` - Optional temperature (CustomOpenAI provider)
 /// * `top_p` - Optional top_p (CustomOpenAI provider)
-/// * `app_data_dir` - Optional app data directory (BuiltInAI provider)
 /// * `cancellation_token` - Optional cancellation token to stop processing
 /// * `summary_language` - Optional BCP-47 tag (e.g. "en-GB") to force summary output language
 /// * `detected_transcript_language` - Optional detected transcript language BCP-47 tag
@@ -335,7 +333,6 @@ pub async fn generate_meeting_summary(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
-    app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
     summary_language: Option<&str>,
     detected_transcript_language: Option<&str>,
@@ -364,9 +361,9 @@ pub async fn generate_meeting_summary(
         let successful_chunk_count: i64;
 
         // Strategy: Use single-pass for cloud providers or short transcripts
-        // Use multi-level chunking for Ollama/BuiltInAI with long transcripts
+        // Use multi-level chunking for Ollama with long transcripts
         // Note: CustomOpenAI is treated like cloud providers (unlimited context)
-        if (provider != &LLMProvider::Ollama && provider != &LLMProvider::BuiltInAI) || total_tokens < token_threshold {
+        if provider != &LLMProvider::Ollama || total_tokens < token_threshold {
             info!(
                 "Using single-pass summarization (tokens: {}, threshold: {})",
                 total_tokens, token_threshold
@@ -411,7 +408,6 @@ pub async fn generate_meeting_summary(
                     max_tokens,
                     temperature,
                     top_p,
-                    app_data_dir,
                     cancellation_token,
                 )
                 .await
@@ -464,7 +460,6 @@ pub async fn generate_meeting_summary(
                     max_tokens,
                     temperature,
                     top_p,
-                    app_data_dir,
                     cancellation_token,
                 )
                 .await?
@@ -512,7 +507,6 @@ pub async fn generate_meeting_summary(
             max_tokens,
             temperature,
             top_p,
-            app_data_dir,
             cancellation_token,
         )
         .await?;
@@ -537,7 +531,6 @@ pub async fn generate_meeting_summary(
                 max_tokens,
                 temperature,
                 top_p,
-                app_data_dir,
                 cancellation_token,
             )
             .await
@@ -564,7 +557,6 @@ pub async fn generate_meeting_summary(
                     max_tokens,
                     temperature,
                     top_p,
-                    app_data_dir,
                     cancellation_token,
                 )
                 .await,
@@ -593,7 +585,6 @@ async fn run_markdown_transform(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
-    app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<String, String> {
     if let Some(token) = cancellation_token {
@@ -614,7 +605,6 @@ async fn run_markdown_transform(
         max_tokens,
         temperature,
         top_p,
-        app_data_dir,
         cancellation_token,
     )
     .await
@@ -636,7 +626,6 @@ async fn translate_markdown(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
-    app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<String, String> {
     info!("Translation pass: target language = {}", target_language);
@@ -659,7 +648,6 @@ async fn translate_markdown(
         max_tokens,
         temperature,
         top_p,
-        app_data_dir,
         cancellation_token,
     )
     .await
@@ -677,7 +665,6 @@ async fn normalize_markdown_to_english(
     max_tokens: Option<u32>,
     temperature: Option<f32>,
     top_p: Option<f32>,
-    app_data_dir: Option<&PathBuf>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<String, String> {
     info!("English normalization pass: preserving Markdown structure");
@@ -699,7 +686,6 @@ async fn normalize_markdown_to_english(
         max_tokens,
         temperature,
         top_p,
-        app_data_dir,
         cancellation_token,
     )
     .await

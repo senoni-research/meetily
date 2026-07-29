@@ -51,8 +51,30 @@ impl TranscriptionEngine {
 // MODEL VALIDATION AND INITIALIZATION
 // ============================================================================
 
+/// Decide which transcription provider a recording should use.
+///
+/// This fork streams to a local WhisperLiveKit server, so that is the provider
+/// when nothing else is configured, or when `MEETILY_ASR_URL` names a server.
+/// An explicit stored choice of Whisper or Parakeet still wins.
+pub async fn resolve_transcription_provider<R: Runtime>(app: &AppHandle<R>) -> String {
+    if super::wlk_stream::WlkSettings::is_forced_by_env() {
+        return super::wlk_stream::PROVIDER_NAME.to_string();
+    }
+    match crate::api::api::api_get_transcript_config(app.clone(), app.clone().state(), None).await {
+        Ok(Some(config)) => config.provider,
+        _ => super::wlk_stream::PROVIDER_NAME.to_string(),
+    }
+}
+
 /// Validate that transcription models (Whisper or Parakeet) are ready before starting recording
 pub async fn validate_transcription_model_ready<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if resolve_transcription_provider(app).await == super::wlk_stream::PROVIDER_NAME {
+        // Nothing to download: the server either answers on loopback or it does
+        // not, and the streaming task reports that when it connects.
+        info!("📝 Using WhisperLiveKit streaming provider; no local model needed");
+        return Ok(());
+    }
+
     // Check transcript configuration to determine which engine to validate
     let config = match crate::api::api::api_get_transcript_config(
         app.clone(),

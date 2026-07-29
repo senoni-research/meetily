@@ -79,13 +79,25 @@ export function useRecordingStart(
     }
   }, []);
 
+  // A streaming provider transcribes on a local server, so it has no model file
+  // to download; only the on-device engines gate on one.
+  const needsLocalModel = useCallback(async (): Promise<boolean> => {
+    try {
+      const provider = await invoke<string>('get_active_transcription_provider');
+      return provider !== 'whisperlivekit';
+    } catch (error) {
+      console.error('Failed to read the active transcription provider:', error);
+      return true;
+    }
+  }, []);
+
   // Handle manual recording start (from button click)
   const handleRecordingStart = useCallback(async () => {
     try {
-      console.log('handleRecordingStart called - checking Parakeet model status');
+      console.log('handleRecordingStart called - checking transcription readiness');
 
-      // Check if Parakeet transcription model is ready before starting
-      const parakeetReady = await checkParakeetReady();
+      // Check if the transcription model is ready before starting
+      const parakeetReady = (await needsLocalModel()) ? await checkParakeetReady() : true;
       if (!parakeetReady) {
         const isDownloading = await checkIfModelDownloading();
         if (isDownloading) {
@@ -141,7 +153,7 @@ export function useRecordingStart(
       // Re-throw so RecordingControls can handle device-specific errors
       throw error;
     }
-  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, checkParakeetReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
+  }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, needsLocalModel, checkParakeetReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
 
   // Check for autoStartRecording flag and start recording automatically
   useEffect(() => {
@@ -153,8 +165,8 @@ export function useRecordingStart(
           setIsAutoStarting(true);
           sessionStorage.removeItem('autoStartRecording'); // Clear the flag
 
-          // Check if Parakeet transcription model is ready before starting
-          const parakeetReady = await checkParakeetReady();
+          // Check if the transcription model is ready before starting
+          const parakeetReady = (await needsLocalModel()) ? await checkParakeetReady() : true;
           if (!parakeetReady) {
             const isDownloading = await checkIfModelDownloading();
             if (isDownloading) {
@@ -224,6 +236,7 @@ export function useRecordingStart(
     setIsRecording,
     clearTranscripts,
     setIsMeetingActive,
+    needsLocalModel,
     checkParakeetReady,
     checkIfModelDownloading,
     showModal,
