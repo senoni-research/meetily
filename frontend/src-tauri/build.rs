@@ -2,6 +2,12 @@
 mod ffmpeg;
 
 fn main() {
+    // `core_audio_tap` gates every use of cidre, whose build script requires a
+    // full Xcode install. Without it macOS system audio falls back to CPAL.
+    cfg_aliases::cfg_aliases! {
+        core_audio_tap: { all(target_os = "macos", feature = "core-audio-tap") },
+    }
+
     // GPU Acceleration Detection and Build Guidance
     detect_and_report_gpu_capabilities();
 

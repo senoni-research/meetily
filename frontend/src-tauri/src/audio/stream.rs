@@ -10,7 +10,7 @@ use super::pipeline::AudioCapture;
 use super::recording_state::{RecordingState, DeviceType};
 use super::capture::{AudioCaptureBackend, get_current_backend};
 
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 use super::capture::CoreAudioCapture;
 
 /// Stream backend implementation
@@ -18,7 +18,7 @@ pub enum StreamBackend {
     /// CPAL-based stream (ScreenCaptureKit or default)
     Cpal(Stream),
     /// Core Audio direct implementation (macOS only)
-    #[cfg(target_os = "macos")]
+    #[cfg(core_audio_tap)]
     CoreAudio {
         task: Option<tokio::task::JoinHandle<()>>,
     },
@@ -63,12 +63,19 @@ impl AudioStream {
 
         // For system audio devices, use the selected backend
         // For microphone devices, always use CPAL
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         let use_core_audio = device_type == DeviceType::System
             && backend_type == AudioCaptureBackend::CoreAudio;
 
-        #[cfg(not(target_os = "macos"))]
+        // Built without the Core Audio tap: fall back to CPAL even if the
+        // preference still names the Core Audio backend.
+        #[cfg(not(core_audio_tap))]
         let use_core_audio = false;
+
+        #[cfg(all(target_os = "macos", not(core_audio_tap)))]
+        if device_type == DeviceType::System && backend_type == AudioCaptureBackend::CoreAudio {
+            warn!("Core Audio tap not compiled in (feature core-audio-tap); using CPAL");
+        }
 
         #[cfg(target_os = "macos")]
         info!("🎵 Stream: use_core_audio = {}, device_type == System: {}, backend == CoreAudio: {}",
@@ -81,7 +88,7 @@ impl AudioStream {
               use_core_audio,
               device_type == DeviceType::System);
 
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         if use_core_audio {
             info!("🎵 Stream: Using Core Audio backend (cidre) for system audio");
             return Self::create_core_audio_stream(device, state, device_type, recording_sender).await;
@@ -141,7 +148,7 @@ impl AudioStream {
     }
 
     /// Create a Core Audio stream (macOS only)
-    #[cfg(target_os = "macos")]
+    #[cfg(core_audio_tap)]
     async fn create_core_audio_stream(
         device: Arc<AudioDevice>,
         state: Arc<RecordingState>,
@@ -331,7 +338,7 @@ impl AudioStream {
                 info!("Stream paused, now dropping to release callbacks");
                 drop(stream);
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(core_audio_tap)]
             StreamBackend::CoreAudio { task } => {
                 // Abort the processing task and wait briefly for cleanup
                 if let Some(task_handle) = task {

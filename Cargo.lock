@@ -3623,6 +3623,7 @@ dependencies = [
  "async-trait",
  "bytemuck",
  "bytes",
+ "cfg_aliases",
  "chrono",
  "cidre",
  "clap 4.6.1",

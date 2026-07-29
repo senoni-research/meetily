@@ -4,7 +4,7 @@ pub mod microphone;
 pub mod system;
 pub mod backend_config;
 
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 pub mod core_audio;
 
 // Re-export capture functionality
@@ -14,7 +14,7 @@ pub use system::{
     check_system_audio_permissions
 };
 
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 pub use core_audio::{CoreAudioCapture, CoreAudioStream};
 
 // Re-export backend configuration

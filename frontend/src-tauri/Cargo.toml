@@ -52,7 +52,14 @@ hipblas = ["whisper-rs/hipblas"]   # Linux: AMD ROCm HIP
 openblas = ["whisper-rs/openblas"] # Optimized BLAS (Auto-enabled on Windows/Linux)
 openmp = ["whisper-rs/openmp"]     # OpenMP parallel processing
 
+# macOS Core Audio process tap for system audio, via cidre.
+# Off by default: cidre's build script shells out to xcodebuild, so enabling it
+# requires a full Xcode install rather than the Command Line Tools. Without it
+# system audio is captured through the CPAL output-device path instead.
+core-audio-tap = ["dep:cidre"]
+
 [build-dependencies]
+cfg_aliases = "0.2"
 tauri-build = { version = "2.3.0", features = [] }
 reqwest = { version = "0.11", features = ["blocking", "multipart", "json", "stream"] }
 which = "6.0.1"
@@ -173,7 +180,7 @@ anyhow = "1.0"
 time = { version = "0.3", features = ["formatting"] }
 reqwest = { version = "0.11", features = ["multipart", "json"] }
 core-graphics = "0.23"
-cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"] }
+cidre = { git = "https://github.com/yury/cidre", rev = "a9587fa", features = ["av"], optional = true }
 dasp = "0.11.0"
 futures-channel = "0.3.31"
 

@@ -5,11 +5,11 @@ use anyhow::Result;
 use cpal::traits::{DeviceTrait, HostTrait};
 
 
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 use futures_channel::mpsc;
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 use super::core_audio::CoreAudioCapture;
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 use log::info;
 
 /// System audio capture using Core Audio tap (macOS) or CPAL (other platforms)
@@ -39,7 +39,7 @@ impl SystemAudioCapture {
     }
 
     pub fn start_system_audio_capture(&self) -> Result<SystemAudioStream> {
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         {
             info!("Starting Core Audio system capture (macOS)");
             // Use Core Audio tap for system audio capture
@@ -96,10 +96,15 @@ impl SystemAudioCapture {
             })
         }
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         {
-            // For non-macOS platforms, you would implement WASAPI/ALSA loopback here
-            anyhow::bail!("System audio capture not yet implemented for this platform")
+            // On macOS this needs the core-audio-tap feature; elsewhere a
+            // WASAPI/ALSA loopback implementation is still missing here. The
+            // recording path in audio/stream.rs uses CPAL either way.
+            anyhow::bail!(
+                "direct system audio capture is unavailable in this build; \
+                 enable the core-audio-tap feature on macOS"
+            )
         }
     }
 

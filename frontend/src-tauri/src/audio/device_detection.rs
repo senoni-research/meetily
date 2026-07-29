@@ -37,8 +37,9 @@ impl InputDeviceKind {
     pub fn detect(device_name: &str, buffer_size: u32, sample_rate: u32) -> Self {
         info!("🔍 Detecting device type for: '{}'", device_name);
 
-        // Layer 1: Platform-specific native detection (highest accuracy)
-        #[cfg(target_os = "macos")]
+        // Layer 1: Platform-specific native detection (highest accuracy).
+        // Without the Core Audio tap this falls through to the name heuristics.
+        #[cfg(core_audio_tap)]
         if let Some(kind) = Self::detect_macos_native(device_name) {
             return kind;
         }
@@ -229,7 +230,7 @@ impl InputDeviceKind {
 // ============================================================================
 
 // macOS: Core Audio Transport Type API
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 impl InputDeviceKind {
     /// Detect device type using macOS Core Audio Transport Type API
     ///

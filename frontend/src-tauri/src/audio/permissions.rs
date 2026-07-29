@@ -91,7 +91,7 @@ pub async fn request_screen_recording_permission_command() -> Result<(), String>
 
 /// Trigger system audio permission request and verify it was granted
 /// Returns Ok(true) if permission granted (tap created successfully), Ok(false) if denied
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 pub fn trigger_system_audio_permission() -> Result<bool> {
     info!("🔐 Triggering Audio Capture permission request...");
 
@@ -124,10 +124,11 @@ pub fn trigger_system_audio_permission() -> Result<bool> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(core_audio_tap))]
 pub fn trigger_system_audio_permission() -> Result<bool> {
-    // System audio permissions not required on other platforms
-    info!("System audio permissions not required on this platform");
+    // Without the Core Audio tap there is nothing to prompt for: CPAL capture
+    // is covered by the microphone permission.
+    info!("System audio tap not compiled in; no separate permission needed");
     Ok(true)
 }
 

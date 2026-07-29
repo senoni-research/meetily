@@ -77,7 +77,7 @@ pub fn log_device_capabilities(
     info!("  ───────────────────────────────────────────────────────────");
 
     // Add platform-specific diagnostics
-    #[cfg(target_os = "macos")]
+    #[cfg(core_audio_tap)]
     log_macos_specific_info(device, config);
 
     #[cfg(target_os = "windows")]
@@ -129,7 +129,7 @@ fn check_for_issues(
 }
 
 /// macOS-specific diagnostic information
-#[cfg(target_os = "macos")]
+#[cfg(core_audio_tap)]
 fn log_macos_specific_info(_device: &AudioDevice, _config: &SupportedStreamConfig) {
     use cidre::core_audio::hardware::System;
 

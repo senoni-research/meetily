@@ -61,13 +61,16 @@ impl AudioCaptureBackend {
     }
 
     /// Get all available backends for current platform
+    ///
+    /// The Core Audio tap is only offered when it was compiled in; see the
+    /// `core-audio-tap` feature.
     pub fn available_backends() -> Vec<Self> {
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         {
             vec![AudioCaptureBackend::ScreenCaptureKit, AudioCaptureBackend::CoreAudio]
         }
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         {
             vec![AudioCaptureBackend::ScreenCaptureKit]
         }
@@ -75,10 +78,10 @@ impl AudioCaptureBackend {
 
     /// Get default backend for current platform
     pub fn default() -> Self {
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         return AudioCaptureBackend::CoreAudio;
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         return AudioCaptureBackend::ScreenCaptureKit;
     }
 }
@@ -184,16 +187,20 @@ mod tests {
         let backends = AudioCaptureBackend::available_backends();
         assert!(backends.contains(&AudioCaptureBackend::ScreenCaptureKit));
 
-        #[cfg(target_os = "macos")]
+        // Core Audio is only offered when its tap was compiled in.
+        #[cfg(core_audio_tap)]
         assert!(backends.contains(&AudioCaptureBackend::CoreAudio));
+
+        #[cfg(all(target_os = "macos", not(core_audio_tap)))]
+        assert!(!backends.contains(&AudioCaptureBackend::CoreAudio));
     }
 
     #[test]
     fn test_default_backend() {
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         assert_eq!(AudioCaptureBackend::default(), AudioCaptureBackend::CoreAudio);
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         assert_eq!(AudioCaptureBackend::default(), AudioCaptureBackend::ScreenCaptureKit);
     }
 
@@ -202,25 +209,26 @@ mod tests {
         let config = BackendConfig::new();
 
         // Should start with default
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         assert_eq!(config.get(), AudioCaptureBackend::ScreenCaptureKit);
 
+        // The variant stays selectable on macOS so stored preferences keep
+        // round-tripping even when the tap is not compiled in.
         #[cfg(target_os = "macos")]
         {
-            // Test setting CoreAudio
             config.set(AudioCaptureBackend::CoreAudio);
             assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
         }
 
         // Test reset
         config.reset();
-        #[cfg(target_os = "macos")]
+        #[cfg(core_audio_tap)]
         assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
 
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(core_audio_tap))]
         assert_eq!(config.get(), AudioCaptureBackend::ScreenCaptureKit);
     }
 }
