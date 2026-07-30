@@ -1,3 +1,28 @@
+> ## Senoni memory-only fork of Meetily
+>
+> **Branch:** `memory-only` · **Org:** [senoni-research/meetily](https://github.com/senoni-research/meetily)
+>
+> This fork streams live PCM to local [WhisperLiveKit](https://github.com/QuentinFuxa/WhisperLiveKit) and intentionally retains **transcript text and notes** rather than meeting audio. Architecture, privacy model, protocol notes, and the Python reference CLI live in **[senoni-research/note-taker](https://github.com/senoni-research/note-taker)**.
+>
+> ### What differs from upstream
+>
+> | Area | This fork |
+> |---|---|
+> | Recording default | `auto_save` defaults to **`false`** — live PCM is discarded unless saving is explicitly enabled |
+> | Transcription | **WhisperLiveKit (Streaming)** provider: mic + system audio → resampled PCM over loopback WebSocket |
+> | Notes | Structured Ollama notes with evidence ids, local due-date resolution, and deterministic decision/question pruning (llama-helper / `builtin-ai` sidecar removed; stored configs migrate to Ollama) |
+> | Build | Optional `core-audio-tap` feature (off by default) so macOS builds without full Xcode |
+>
+> ### Remaining hardening (not yet a hard “no audio at rest” claim)
+>
+> Upstream recording routes still exist in the tree and must be feature-gated or removed before claiming absolute no-audio-at-rest: incremental checkpoints, final `audio.mp4` merge, tray WAV save, audio import, retranscription from stored media, and FFmpeg encode paths that could receive live PCM. Desktop mixed-audio / ASR event channels are also still unbounded. See [note-taker/docs/AUDIO_STORAGE_AUDIT.md](https://github.com/senoni-research/note-taker/blob/main/docs/AUDIO_STORAGE_AUDIT.md).
+>
+> Accurate status today: **a working memory-only ASR path integrated into Meetily; hard removal of alternative recording paths still in progress.**
+>
+> Upstream Meetily branding, releases, and PRO links below describe the original project and are retained for provenance. License remains MIT — see [LICENSE.md](LICENSE.md) (Copyright Zackriya Solutions).
+
+---
+
 <div align="center" style="border-bottom: none">
     <h1>
         <img src="docs/Meetily-6.png" style="border-radius: 10px;" />
