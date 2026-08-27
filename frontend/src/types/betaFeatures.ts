@@ -25,7 +25,7 @@ export interface BetaFeatures {
 }
 
 export const DEFAULT_BETA_FEATURES: BetaFeatures = {
-  importAndRetranscribe: true, // Default: enabled
+  importAndRetranscribe: false, // memory-only: no audio-file import
 };
 
 
@@ -64,7 +64,7 @@ export function loadBetaFeatures(): BetaFeatures {
     if (saved) {
       const parsed = JSON.parse(saved) as Partial<BetaFeatures>;
       // Merge with defaults to handle missing keys (graceful degradation)
-      return { ...DEFAULT_BETA_FEATURES, ...parsed };
+      return { ...DEFAULT_BETA_FEATURES, ...parsed, importAndRetranscribe: false };
     }
   } catch (error) {
     console.error('[BetaFeatures] Failed to load from localStorage:', error);

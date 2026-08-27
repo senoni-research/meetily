@@ -139,11 +139,13 @@ impl RecordingSaver {
     /// # Arguments
     /// * `auto_save` - If true, creates checkpoints and enables saving. If false, audio chunks are discarded.
     pub fn start_accumulation(&mut self, auto_save: bool) -> mpsc::UnboundedSender<AudioChunk> {
-        if auto_save {
-            info!("Initializing incremental audio saver for recording (auto-save ENABLED)");
+        let auto_save = if auto_save {
+            warn!("auto_save requested but this memory-only build discards live PCM");
+            false
         } else {
-            info!("Starting recording without audio saving (auto-save DISABLED - transcripts only)");
-        }
+            false
+        };
+        info!("Starting recording without audio saving (transcripts only)");
 
         // Create channel for receiving audio chunks
         let (sender, receiver) = mpsc::unbounded_channel::<AudioChunk>();
@@ -482,5 +484,20 @@ impl RecordingSaver {
 impl Default for RecordingSaver {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requesting_auto_save_does_not_create_incremental_saver() {
+        let mut saver = RecordingSaver::new();
+        let _tx = saver.start_accumulation(true);
+        assert!(
+            saver.incremental_saver.is_none(),
+            "memory-only build must not construct IncrementalAudioSaver"
+        );
     }
 }

@@ -87,12 +87,16 @@ async fn start_transcription_for_provider<R: Runtime>(
         )
     } else {
         info!("🧠 Transcribing with local provider '{}'", provider);
-        drain(streams.mixed_audio);
+        drain_bounded(streams.mixed_audio);
         transcription::start_transcription_task(app.clone(), streams.speech_segments)
     }
 }
 
 fn drain(mut receiver: tokio::sync::mpsc::UnboundedReceiver<super::recording_state::AudioChunk>) {
+    tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+}
+
+fn drain_bounded(mut receiver: tokio::sync::mpsc::Receiver<super::recording_state::AudioChunk>) {
     tokio::spawn(async move { while receiver.recv().await.is_some() {} });
 }
 
@@ -186,11 +190,11 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
             Ok(prefs) => {
                 info!("📋 Loaded recording preferences: auto_save={}, preferred_mic={:?}, preferred_system={:?}",
                       prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device);
-                (prefs.auto_save, prefs.preferred_mic_device, prefs.preferred_system_device)
+                (false, prefs.preferred_mic_device, prefs.preferred_system_device)
             }
             Err(e) => {
                 warn!("Failed to load recording preferences, using defaults: {}", e);
-                (true, None, None)
+                (false, None, None)
             }
         };
 
@@ -418,12 +422,12 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     // Load recording preferences to check auto_save setting
     let auto_save = match super::recording_preferences::load_recording_preferences(&app).await {
         Ok(prefs) => {
-            info!("📋 Loaded recording preferences: auto_save={}", prefs.auto_save);
-            prefs.auto_save
+            info!("📋 Loaded recording preferences: auto_save={} (forced false)", prefs.auto_save);
+            false
         }
         Err(e) => {
-            warn!("Failed to load recording preferences, defaulting to auto_save=true: {}", e);
-            true // Default to saving if preferences can't be loaded
+            warn!("Failed to load recording preferences, defaulting to auto_save=false: {}", e);
+            false
         }
     };
 

@@ -502,7 +502,7 @@ pub fn build_asr_ws_url(base: &str, language: &str) -> Result<Url> {
 
 /// A live streaming session against WhisperLiveKit.
 pub struct WhisperLiveKitSession {
-    pcm_tx: mpsc::UnboundedSender<Vec<u8>>,
+    pcm_tx: mpsc::Sender<Vec<u8>>,
 }
 
 impl WhisperLiveKitSession {
@@ -542,7 +542,9 @@ impl WhisperLiveKitSession {
             }
         }
 
-        let (pcm_tx, mut pcm_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        // Bound PCM so a slow websocket cannot grow RAM without limit.
+        const PCM_QUEUE: usize = 4500;
+        let (pcm_tx, mut pcm_rx) = mpsc::channel::<Vec<u8>>(PCM_QUEUE);
         let (event_tx, event_rx) = mpsc::unbounded_channel::<AsrEvent>();
 
         // Writer: never blocks the audio pipeline, which only enqueues.
@@ -613,13 +615,20 @@ impl WhisperLiveKitSession {
         for sample in samples {
             frame.extend_from_slice(&sample.to_le_bytes());
         }
-        self.pcm_tx.send(frame).is_ok()
+        match self.pcm_tx.try_send(frame) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                warn!("WhisperLiveKit PCM queue full; dropping frame (transcript gap)");
+                true
+            }
+        }
     }
 
     /// Signal end of stream with an empty binary frame, WhisperLiveKit's
     /// convention, so it flushes and answers `ready_to_stop`.
     pub fn end_of_audio(&self) -> bool {
-        self.pcm_tx.send(Vec::new()).is_ok()
+        self.pcm_tx.try_send(Vec::new()).is_ok()
     }
 }
 

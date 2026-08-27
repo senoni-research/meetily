@@ -27,7 +27,7 @@ pub enum StreamManagerType {
 /// runs its own VAD and needs the continuous mixed stream including silence.
 pub struct RecordingStreams {
     pub speech_segments: mpsc::UnboundedReceiver<AudioChunk>,
-    pub mixed_audio: mpsc::UnboundedReceiver<AudioChunk>,
+    pub mixed_audio: mpsc::Receiver<AudioChunk>,
 }
 
 /// Simplified recording manager that coordinates all audio components
@@ -75,7 +75,13 @@ impl RecordingManager {
         system_device: Option<Arc<AudioDevice>>,
         auto_save: bool,
     ) -> Result<RecordingStreams> {
-        info!("Starting recording manager (auto_save: {})", auto_save);
+        let auto_save = {
+            if auto_save {
+                warn!("Ignoring auto_save=true; memory-only build discards live PCM");
+            }
+            false
+        };
+        info!("Starting recording manager (auto_save: {} — memory-only build)", auto_save);
 
         // Set up transcription channel
         let (transcription_sender, transcription_receiver) = mpsc::unbounded_channel::<AudioChunk>();
@@ -89,12 +95,27 @@ impl RecordingManager {
         // relay that copies each window to the saver and to streaming ASR. The
         // copy stays in memory and is dropped as soon as both have taken it.
         let (recording_sender, mut mixed_from_pipeline) = mpsc::unbounded_channel::<AudioChunk>();
-        let (asr_sender, asr_receiver) = mpsc::unbounded_channel::<AudioChunk>();
+        // Bound the ASR hop so a stalled WhisperLiveKit cannot grow RAM without limit.
+        // ~45s at 10ms mixed windows. Overflow drops this chunk (never blocks capture).
+        const ASR_QUEUE: usize = 4500;
+        let (asr_sender, asr_receiver) = mpsc::channel::<AudioChunk>(ASR_QUEUE);
         tokio::spawn(async move {
             let mut asr_open = true;
+            let mut dropped: u64 = 0;
             while let Some(chunk) = mixed_from_pipeline.recv().await {
                 if asr_open {
-                    asr_open = asr_sender.send(chunk.clone()).is_ok();
+                    match asr_sender.try_send(chunk.clone()) {
+                        Ok(()) => {}
+                        Err(mpsc::error::TrySendError::Full(_)) => {
+                            dropped += 1;
+                            if dropped == 1 || dropped % 200 == 0 {
+                                warn!(
+                                    "ASR mixed-audio queue full; dropped {dropped} windows (transcript gap)"
+                                );
+                            }
+                        }
+                        Err(mpsc::error::TrySendError::Closed(_)) => asr_open = false,
+                    }
                 }
                 if saver_sender.send(chunk).is_err() && !asr_open {
                     break;

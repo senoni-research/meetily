@@ -969,10 +969,11 @@ pub async fn start_import_audio_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportStarted, String> {
-    // Check if import is already in progress (guard will be acquired in start_import)
-    if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
-        return Err("Import already in progress".to_string());
-    }
+    let _ = (app, source_path, title, language, model, provider);
+    return Err(
+        "Audio import is disabled in the Senoni memory-only build. Use note-taker's file transcribe script instead."
+            .to_string(),
+    );
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {

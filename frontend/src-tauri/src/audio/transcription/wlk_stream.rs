@@ -65,7 +65,7 @@ impl WlkSettings {
 /// `transcript-update` events the frontend already consumes.
 pub fn start_whisper_livekit_task<R: Runtime>(
     app: AppHandle<R>,
-    mut audio_receiver: mpsc::UnboundedReceiver<AudioChunk>,
+    mut audio_receiver: mpsc::Receiver<AudioChunk>,
     settings: WlkSettings,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {

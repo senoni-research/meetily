@@ -784,6 +784,10 @@ pub async fn start_retranscription_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
+    let _ = (app, meeting_id, meeting_folder_path, language, model, provider);
+    return Err(
+        "Retranscription is disabled in the Senoni memory-only build.".to_string(),
+    );
 
     // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
