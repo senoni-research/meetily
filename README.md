@@ -6,7 +6,8 @@ Live microphone and system audio stay in RAM, stream to a local [WhisperLiveKit]
 
 Architecture, privacy model, ASR protocol, and the Python CLI live in **[senoni-research/note-taker](https://github.com/senoni-research/note-taker)**.
 
-**Branch:** `memory-only`
+**Branch:** `memory-only` · **bundle id:** `com.senoni.meetily` · **version:** `0.1.0` (Senoni memory-only line; based on upstream Meetily 0.4.0)
+
 
 ## What this build does
 
@@ -53,7 +54,7 @@ Still honest: the OS can swap RAM or capture a crash dump. Import/encode **sourc
 
 This is a **derived work** of [Zackriya-Solutions/meetily](https://github.com/Zackriya-Solutions/meetily) under the MIT License. Their copyright remains in [LICENSE.md](LICENSE.md).
 
-The GitHub repo was created by pushing a clone rather than using GitHub’s “Fork” button, so the UI does not show the pink fork ribbon. The `upstream` remote is the original project. We are not affiliated with Zackriya Solutions and do not redistribute Meetily PRO.
+This GitHub repo is a fork; the default branch is `memory-only`. The `upstream` remote is the original project. We are not affiliated with Zackriya Solutions and do not redistribute Meetily PRO.
 
 ## License
 

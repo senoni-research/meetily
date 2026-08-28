@@ -1,12 +1,10 @@
 /**
  * Update Service
  *
- * Handles automatic software updates using Tauri updater plugin.
- * Provides update checking, downloading, and installation functionality.
+ * This Senoni build does not download or install updates. There is no signed
+ * latest.json yet, and hitting Zackriya's feed would offer their binaries.
  */
 
-import { Update } from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 
 export interface UpdateInfo {
@@ -16,12 +14,6 @@ export interface UpdateInfo {
   date?: string;
   body?: string;
   downloadUrl?: string;
-}
-
-export interface UpdateProgress {
-  downloaded: number;
-  total: number;
-  percentage: number;
 }
 
 /**
@@ -39,12 +31,10 @@ export class UpdateService {
    * @returns Promise with update information
    */
   async checkForUpdates(force = false): Promise<UpdateInfo> {
-    // Prevent concurrent update checks
     if (this.updateCheckInProgress) {
       throw new Error('Update check already in progress');
     }
 
-    // Skip if checked recently (unless forced)
     if (!force && this.lastCheckTime) {
       const timeSinceLastCheck = Date.now() - this.lastCheckTime;
       if (timeSinceLastCheck < this.CHECK_INTERVAL_MS) {
@@ -61,8 +51,6 @@ export class UpdateService {
 
     try {
       const currentVersion = await getVersion();
-      // Senoni build: never call the Tauri updater. Zackriya's feed would offer
-      // their binaries; we have no signed Senoni latest.json yet.
       return {
         available: false,
         currentVersion,
@@ -75,46 +63,10 @@ export class UpdateService {
     }
   }
 
-  /**
-   * Download and install the available update
-   * @param update The update object from checkForUpdates
-   * @param onProgress Optional progress callback
-   * @returns Promise that resolves when download completes
-   */
-  async downloadAndInstall(
-    update: Update,
-    onProgress?: (progress: UpdateProgress) => void
-  ): Promise<void> {
-    try {
-      // Download the update
-      await update.download();
-
-      // Notify progress if callback provided
-      if (onProgress) {
-        onProgress({ downloaded: 100, total: 100, percentage: 100 });
-      }
-
-      // Install and relaunch
-      await update.install();
-      await relaunch();
-    } catch (error) {
-      console.error('Failed to download/install update:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Get the current app version
-   * @returns Promise with version string
-   */
   async getCurrentVersion(): Promise<string> {
     return getVersion();
   }
 
-  /**
-   * Check if an update check was performed recently
-   * @returns true if checked within the interval
-   */
   wasCheckedRecently(): boolean {
     if (!this.lastCheckTime) return false;
     const timeSinceLastCheck = Date.now() - this.lastCheckTime;
@@ -122,5 +74,4 @@ export class UpdateService {
   }
 }
 
-// Export singleton instance
 export const updateService = new UpdateService();

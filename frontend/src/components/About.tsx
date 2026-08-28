@@ -9,7 +9,7 @@ const NOTE_TAKER = 'https://github.com/senoni-research/note-taker';
 const MEETILY_FORK = 'https://github.com/senoni-research/meetily';
 
 export function About() {
-    const [currentVersion, setCurrentVersion] = useState<string>('0.4.0');
+    const [currentVersion, setCurrentVersion] = useState<string>('0.1.0');
 
     useEffect(() => {
         getVersion().then(setCurrentVersion).catch(console.error);
