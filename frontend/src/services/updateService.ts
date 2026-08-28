@@ -5,7 +5,7 @@
  * Provides update checking, downloading, and installation functionality.
  */
 
-import { check, Update } from '@tauri-apps/plugin-updater';
+import { Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 
@@ -61,18 +61,8 @@ export class UpdateService {
 
     try {
       const currentVersion = await getVersion();
-      const update = await check();
-
-      if (update?.available) {
-        return {
-          available: true,
-          currentVersion,
-          version: update.version,
-          date: update.date,
-          body: update.body,
-        };
-      }
-
+      // Senoni build: never call the Tauri updater. Zackriya's feed would offer
+      // their binaries; we have no signed Senoni latest.json yet.
       return {
         available: false,
         currentVersion,
